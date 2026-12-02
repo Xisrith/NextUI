@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <assert.h>
 #include <limits.h>
+#include <math.h>
 
 ///////////////////////////////////////
 
@@ -2117,17 +2118,73 @@ static int Grid_cornerRadius(int w, int h) {
 	return MAX(0, MIN(SCALE1(CFG_getThumbnailRadius()), MIN(w, h) / 4));
 }
 
+// Rounds the corners of rect on surface with a one pixel anti-aliased edge:
+// pixels outside the radius become transparent and pixels on the curve keep
+// the share of them the curve covers, so the edge doesn't look jagged on
+// low resolution screens. premultiplied scales the colour along with the alpha,
+// for the screen layer (which is composited as premultiplied alpha); art
+// surfaces are straight alpha and only have their alpha scaled.
+static void Grid_roundCorners(SDL_Surface* surface, SDL_Rect* rect, int radius, int premultiplied) {
+	if (!surface || radius <= 0) return;
+	if (surface->format->BytesPerPixel != 4) return;
+	radius = MIN(radius, MIN(rect->w, rect->h) / 2);
+	if (radius <= 0) return;
+
+	SDL_PixelFormat* fmt = surface->format;
+	Uint32* pixels = (Uint32*)surface->pixels;
+	int pitch = surface->pitch / 4;
+	Uint32 transparent = SDL_MapRGBA(fmt, 0, 0, 0, 0);
+
+	// circle centres of the four corners, in continuous coordinates
+	float left = rect->x + radius;
+	float right = rect->x + rect->w - radius;
+	float top = rect->y + radius;
+	float bottom = rect->y + rect->h - radius;
+
+	for (int corner = 0; corner < 4; corner++) {
+		int x0 = (corner & 1) ? rect->x + rect->w - radius : rect->x;
+		int y0 = (corner & 2) ? rect->y + rect->h - radius : rect->y;
+		float cx = (corner & 1) ? right : left;
+		float cy = (corner & 2) ? bottom : top;
+
+		for (int y = y0; y < y0 + radius; y++) {
+			float dy = (y + 0.5f) - cy;
+			for (int x = x0; x < x0 + radius; x++) {
+				float dx = (x + 0.5f) - cx;
+				// coverage of a pixel by the circle, linear across a one pixel band
+				float coverage = radius - sqrtf(dx * dx + dy * dy) + 0.5f;
+				if (coverage >= 1.0f) continue;
+
+				Uint32* p = &pixels[y * pitch + x];
+				if (coverage <= 0.0f) {
+					*p = transparent;
+					continue;
+				}
+				Uint8 r, g, b, a;
+				SDL_GetRGBA(*p, fmt, &r, &g, &b, &a);
+				a = (Uint8)(a * coverage + 0.5f);
+				if (premultiplied) {
+					r = (Uint8)(r * coverage + 0.5f);
+					g = (Uint8)(g * coverage + 0.5f);
+					b = (Uint8)(b * coverage + 0.5f);
+				}
+				*p = SDL_MapRGBA(fmt, r, g, b, a);
+			}
+		}
+	}
+}
+
 // Fills rect on screen with color and rounds its corners (pixels outside the
 // radius become transparent, letting the background layer show through).
 static void Grid_fillRounded(SDL_Rect* rect, Uint32 color, int radius) {
 	SDL_FillRect(screen, rect, color);
 	if (radius <= 0) return;
 
-	// GFX_ApplyRoundedCorners_8888 writes pixels directly, keep it on-surface
+	// Grid_roundCorners writes pixels directly, keep it on-surface
 	SDL_Rect clipped;
 	if (!SDL_IntersectRect(rect, &(SDL_Rect){ 0, 0, screen->w, screen->h }, &clipped)) return;
 	if (clipped.w != rect->w || clipped.h != rect->h) return; // partially off-screen, leave square
-	GFX_ApplyRoundedCorners_8888(screen, rect, radius);
+	Grid_roundCorners(screen, rect, radius, 1);
 }
 
 static SDL_Surface* Grid_loadArt(const char* path, int max_w, int max_h) {
@@ -2152,7 +2209,7 @@ static SDL_Surface* Grid_loadArt(const char* path, int max_w, int max_h) {
 
 		int radius = MIN(Grid_cornerRadius(max_w, max_h), MIN(w, h) / 2);
 		if (radius > 0)
-			GFX_ApplyRoundedCorners_8888(dst, &(SDL_Rect){0, 0, w, h}, radius);
+			Grid_roundCorners(dst, &(SDL_Rect){0, 0, w, h}, radius, 0);
 		SDL_SetSurfaceBlendMode(dst, SDL_BLENDMODE_BLEND);
 	}
 	SDL_FreeSurface(src);
