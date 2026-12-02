@@ -518,17 +518,30 @@ int main(int argc, char *argv[])
             []() -> std::any { return CFG_getShowFolderNamesAtRoot(); },
             [](const std::any &value) { CFG_setShowFolderNamesAtRoot(std::any_cast<bool>(value)); },
             []() { CFG_setShowFolderNamesAtRoot(CFG_DEFAULT_SHOWFOLDERNAMESATROOT);}});
-        appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Content layout", "Show systems and games as a vertical list,\nor as a grid of tiles that scrolls horizontally.",
+        appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Content layout", "Show systems and games as a vertical list,\nor as a grid of tiles.",
             {(int)CONTENT_LAYOUT_LIST, (int)CONTENT_LAYOUT_GRID}, {"List", "Grid"},
             []() -> std::any { return CFG_getContentLayout(); },
             [](const std::any &value) { CFG_setContentLayout(std::any_cast<int>(value)); },
             []() { CFG_setContentLayout(CFG_DEFAULT_CONTENTLAYOUT);}});
+        auto *gridDirectionItem = new MenuItem{ListItemType::Generic, "Grid direction", "Horizontal fills each column top to bottom\nand scrolls left/right. Vertical fills each row\nleft to right and scrolls up/down.",
+            {(int)GRID_DIRECTION_HORIZONTAL, (int)GRID_DIRECTION_VERTICAL}, {"Horizontal", "Vertical"},
+            []() -> std::any { return CFG_getGridDirection(); },
+            [](const std::any &value) { CFG_setGridDirection(std::any_cast<int>(value)); },
+            []() { CFG_setGridDirection(CFG_DEFAULT_GRIDDIRECTION);}};
+        appearanceItems.push_back(gridDirectionItem);
+        // only one of these shows, depending on the grid direction
         auto *gridRowsItem = new MenuItem{ListItemType::Generic, "Grid rows", "Number of tile rows shown in the grid layout.",
             {1, 2, 3, 4}, {"1", "2", "3", "4"},
             []() -> std::any { return CFG_getGridRows(); },
             [](const std::any &value) { CFG_setGridRows(std::any_cast<int>(value)); },
             []() { CFG_setGridRows(CFG_DEFAULT_GRIDROWS);}};
         appearanceItems.push_back(gridRowsItem);
+        auto *gridColumnsItem = new MenuItem{ListItemType::Generic, "Grid columns", "Number of tile columns shown in the grid layout.",
+            {1, 2, 3, 4, 5, 6}, {"1", "2", "3", "4", "5", "6"},
+            []() -> std::any { return CFG_getGridColumns(); },
+            [](const std::any &value) { CFG_setGridColumns(std::any_cast<int>(value)); },
+            []() { CFG_setGridColumns(CFG_DEFAULT_GRIDCOLUMNS);}};
+        appearanceItems.push_back(gridColumnsItem);
         // until changed (or after a reset) the margin follows the resolution based PADDING
         appearanceItems.push_back(new MenuItem{ListItemType::Generic, "Screen margin", "Space between the screen edges and the status\npill, button hints and title.", 0, SCREEN_MARGIN_MAX, "px",
             []() -> std::any { int margin = CFG_getScreenMargin(); return margin < 0 ? (int)PADDING : margin; },
@@ -591,7 +604,11 @@ int main(int argc, char *argv[])
         appearanceItems.push_back(new MenuItem{ListItemType::Button, "Reset to defaults", "Resets all options in this menu to their default values.", ResetCurrentMenu});
         auto *appearanceMenu = new MenuList(MenuItemType::Fixed, "Appearance", std::move(appearanceItems));
         // options that only apply to another option's value are hidden otherwise
-        appearanceMenu->setVisibleIf(gridRowsItem, []() { return CFG_getContentLayout() == CONTENT_LAYOUT_GRID; });
+        appearanceMenu->setVisibleIf(gridDirectionItem, []() { return CFG_getContentLayout() == CONTENT_LAYOUT_GRID; });
+        appearanceMenu->setVisibleIf(gridRowsItem, []() {
+            return CFG_getContentLayout() == CONTENT_LAYOUT_GRID && CFG_getGridDirection() == GRID_DIRECTION_HORIZONTAL; });
+        appearanceMenu->setVisibleIf(gridColumnsItem, []() {
+            return CFG_getContentLayout() == CONTENT_LAYOUT_GRID && CFG_getGridDirection() == GRID_DIRECTION_VERTICAL; });
 
         std::vector<AbstractMenuItem*> displayItems = {
             new MenuItem{ListItemType::Generic, "Brightness", "Display brightness (0 to 10)", 0, 10, "",[]() -> std::any

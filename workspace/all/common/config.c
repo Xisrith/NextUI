@@ -62,6 +62,8 @@ void CFG_defaults(NextUISettings *cfg)
         .defaultView = CFG_DEFAULT_VIEW,
         .contentLayout = CFG_DEFAULT_CONTENTLAYOUT,
         .gridRows = CFG_DEFAULT_GRIDROWS,
+        .gridDirection = CFG_DEFAULT_GRIDDIRECTION,
+        .gridColumns = CFG_DEFAULT_GRIDCOLUMNS,
         .screenMargin = CFG_DEFAULT_SCREENMARGIN,
         .resumeWithA = CFG_DEFAULT_RESUMEWITHA,
         .allGamesView = CFG_DEFAULT_ALLGAMESVIEW,
@@ -405,6 +407,16 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
             if (sscanf(line, "gridRows=%i", &temp_value) == 1)
             {
                 CFG_setGridRows(temp_value);
+                continue;
+            }
+            if (sscanf(line, "gridDirection=%i", &temp_value) == 1)
+            {
+                CFG_setGridDirection(temp_value);
+                continue;
+            }
+            if (sscanf(line, "gridColumns=%i", &temp_value) == 1)
+            {
+                CFG_setGridColumns(temp_value);
                 continue;
             }
             if (sscanf(line, "resumeWithA=%i", &temp_value) == 1)
@@ -1080,6 +1092,28 @@ void CFG_setGridRows(int rows)
     CFG_sync();
 }
 
+int CFG_getGridDirection(void)
+{
+    return settings.gridDirection;
+}
+
+void CFG_setGridDirection(int direction)
+{
+    settings.gridDirection = (direction == GRID_DIRECTION_VERTICAL) ? GRID_DIRECTION_VERTICAL : GRID_DIRECTION_HORIZONTAL;
+    CFG_sync();
+}
+
+int CFG_getGridColumns(void)
+{
+    return settings.gridColumns;
+}
+
+void CFG_setGridColumns(int columns)
+{
+    settings.gridColumns = clamp(columns, GRID_COLUMNS_MIN, GRID_COLUMNS_MAX);
+    CFG_sync();
+}
+
 int CFG_getScreenMargin(void)
 {
     return settings.screenMargin;
@@ -1664,6 +1698,14 @@ void CFG_get(const char *key, char *value)
     {
         sprintf(value, "%i", CFG_getGridRows());
     }
+    else if (strcmp(key, "gridDirection") == 0)
+    {
+        sprintf(value, "%i", CFG_getGridDirection());
+    }
+    else if (strcmp(key, "gridColumns") == 0)
+    {
+        sprintf(value, "%i", CFG_getGridColumns());
+    }
     else if (strcmp(key, "screenMargin") == 0)
     {
         sprintf(value, "%i", CFG_getScreenMargin());
@@ -1874,6 +1916,8 @@ void CFG_sync(void)
     fprintf(file, "defaultView=%i\n", settings.defaultView);
     fprintf(file, "contentLayout=%i\n", settings.contentLayout);
     fprintf(file, "gridRows=%i\n", settings.gridRows);
+    fprintf(file, "gridDirection=%i\n", settings.gridDirection);
+    fprintf(file, "gridColumns=%i\n", settings.gridColumns);
     fprintf(file, "screenMargin=%i\n", settings.screenMargin);
     fprintf(file, "resumeWithA=%i\n", settings.resumeWithA);
     fprintf(file, "allGamesView=%i\n", settings.allGamesView);
@@ -1959,6 +2003,8 @@ void CFG_print(void)
     printf("\t\"defaultView\": %i,\n", settings.defaultView);
     printf("\t\"contentLayout\": %i,\n", settings.contentLayout);
     printf("\t\"gridRows\": %i,\n", settings.gridRows);
+    printf("\t\"gridDirection\": %i,\n", settings.gridDirection);
+    printf("\t\"gridColumns\": %i,\n", settings.gridColumns);
     printf("\t\"screenMargin\": %i,\n", settings.screenMargin);
     printf("\t\"resumeWithA\": %i,\n", settings.resumeWithA);
     printf("\t\"allGamesView\": %i,\n", settings.allGamesView);

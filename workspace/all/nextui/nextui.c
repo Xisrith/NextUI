@@ -215,7 +215,7 @@ typedef struct Directory {
 	int selected;
 	int start;
 	int end;
-	int grid_col; // first visible column in grid layout
+	int grid_line; // first visible column (horizontal grid) or row (vertical grid)
 } Directory;
 
 // "All games" root: when enabled, the root directory lists every game of every
@@ -412,7 +412,7 @@ static Directory* Directory_new(char* path, int selected) {
 	self->selected = selected;
 	self->start = 0;
 	self->end = 0;
-	self->grid_col = 0;
+	self->grid_line = 0;
 	Directory_index(self);
 	return self;
 }
@@ -1951,20 +1951,28 @@ static inline void setNeedDraw(int v) { SDL_AtomicSet(&needDrawAtomic, v); }
 static inline int getNeedDraw(void) { return SDL_AtomicGet(&needDrawAtomic); }
 
 ///////////////////////////////////////
-// Grid layout: tiles laid out column-major (top to bottom, then the next column)
-// so the content scrolls horizontally. Up/Down step through tiles in order
-// (wrapping into the neighbouring column at a column's ends), Left/Right move
-// between columns. Used for every game list screen when the content layout
-// setting is "Grid"; the list renderer is untouched otherwise.
+// Grid layout: tiles are laid out in "lines" of a fixed number of tiles each,
+// and the content scrolls line by line. Used for every game list screen when the
+// content layout setting is "Grid"; the list renderer is untouched otherwise.
+//
+// Horizontal (default): lines are columns, filled top to bottom, so the content
+// scrolls left/right. The tiles per line is the "Grid rows" setting.
+//
+// Vertical: lines are rows, filled left to right, so the content scrolls
+// up/down. The tiles per line is the "Grid columns" setting.
+//
+// In both, the d-pad moves one tile in its direction, and moving off an edge
+// wraps around to the other end of the same row or column.
 
 typedef struct GridLayout {
-	int rows;
-	int cols;   // visible columns
+	int vertical;  // lines are rows (scroll up/down) rather than columns
+	int per_line;  // tiles in each line: rows (horizontal) or columns (vertical)
+	int visible;   // lines that fit on screen along the scroll direction
 	int tile_w;
 	int tile_h;
 	int gap;
-	int x;      // left edge of the first visible column
-	int y;      // top edge of the first row
+	int x;         // left edge of the first visible column
+	int y;         // top edge of the first visible row
 } GridLayout;
 
 static int Grid_active(void) {
@@ -1980,8 +1988,31 @@ static void Grid_getLayout(GridLayout* g) {
 	int area_h = bottom - top;
 
 	g->gap = SCALE1(BUTTON_MARGIN * 2);
-	g->rows = clamp(CFG_getGridRows(), GRID_ROWS_MIN, GRID_ROWS_MAX);
-	g->tile_h = (area_h - g->gap * (g->rows - 1)) / g->rows;
+	g->vertical = CFG_getGridDirection() == GRID_DIRECTION_VERTICAL;
+
+	if (g->vertical) {
+		g->per_line = clamp(CFG_getGridColumns(), GRID_COLUMNS_MIN, GRID_COLUMNS_MAX);
+		g->tile_w = (area_w - g->gap * (g->per_line - 1)) / g->per_line;
+		g->tile_h = g->tile_w;
+
+		// keep at least a couple of rows visible so vertical scrolling reads as a grid,
+		// tiles become landscape when columns are wide
+		const int min_rows = 2;
+		int max_tile_h = (area_h - g->gap * (min_rows - 1)) / min_rows;
+		if (g->tile_h > max_tile_h) g->tile_h = max_tile_h;
+
+		g->visible = (area_h + g->gap) / (g->tile_h + g->gap);
+		if (g->visible < 1) g->visible = 1;
+
+		int used_w = g->per_line * g->tile_w + (g->per_line - 1) * g->gap;
+		int used_h = g->visible * g->tile_h + (g->visible - 1) * g->gap;
+		g->x = (screen->w - used_w) / 2;
+		g->y = top + (area_h - used_h) / 2;
+		return;
+	}
+
+	g->per_line = clamp(CFG_getGridRows(), GRID_ROWS_MIN, GRID_ROWS_MAX);
+	g->tile_h = (area_h - g->gap * (g->per_line - 1)) / g->per_line;
 	g->tile_w = g->tile_h;
 
 	// keep at least a few columns visible so horizontal scrolling reads as a grid,
@@ -1990,52 +2021,64 @@ static void Grid_getLayout(GridLayout* g) {
 	int max_tile_w = (area_w - g->gap * (min_cols - 1)) / min_cols;
 	if (g->tile_w > max_tile_w) g->tile_w = max_tile_w;
 
-	g->cols = (area_w + g->gap) / (g->tile_w + g->gap);
-	if (g->cols < 1) g->cols = 1;
+	g->visible = (area_w + g->gap) / (g->tile_w + g->gap);
+	if (g->visible < 1) g->visible = 1;
 
-	int used_w = g->cols * g->tile_w + (g->cols - 1) * g->gap;
+	int used_w = g->visible * g->tile_w + (g->visible - 1) * g->gap;
 	g->x = (screen->w - used_w) / 2;
 	g->y = top;
 }
 
-// Returns the new selection after moving by (dx, dy) tiles. Up/Down step through
-// the tiles in order, so the top of a column continues to the bottom of the
-// previous one and the bottom continues to the top of the next. wrap allows
-// jumping from the first tile/column to the last (and back), only used on a fresh
-// press so holding the d-pad stops at the edges, same as the list.
-static int Grid_move(int selected, int total, int rows, int dx, int dy, int wrap) {
+// Returns the new selection after stepping dstep tiles along the current line or
+// dline lines across. per_line is the number of tiles in each line. Moving off
+// an edge wraps around to the other end of the same row or column (the last
+// line may be shorter than the others). wrap allows that wrap-around, only used
+// on a fresh press so holding the d-pad stops at the edges, same as the list.
+static int Grid_move(int selected, int total, int per_line, int dline, int dstep, int wrap) {
 	if (total <= 0) return 0;
-	int row = selected % rows;
-	int col = selected / rows;
-	int last_col = (total - 1) / rows;
+	int pos = selected % per_line;
+	int line = selected / per_line;
+	int last_line = (total - 1) / per_line;
+	int line_first = line * per_line;
+	int line_last = MIN(line_first + per_line - 1, total - 1);
 
-	if (dy < 0) {
-		if (selected > 0) return selected - 1;
-		return wrap ? total - 1 : selected;
+	if (dstep < 0) {
+		if (selected > line_first) return selected - 1;
+		return wrap ? line_last : selected;
 	}
-	if (dy > 0) {
-		if (selected + 1 < total) return selected + 1;
-		return wrap ? 0 : selected;
+	if (dstep > 0) {
+		if (selected < line_last) return selected + 1;
+		return wrap ? line_first : selected;
 	}
 
-	if (dx > 0) {
-		if (col < last_col) return MIN(selected + rows, total - 1);
-		return wrap ? MIN(row, total - 1) : selected;
+	// the cross line at pos ends early when the last line is short
+	int pos_last = last_line * per_line + pos;
+	if (pos_last >= total) pos_last -= per_line;
+
+	if (dline > 0) {
+		if (selected < pos_last) return selected + per_line;
+		return wrap ? pos : selected;
 	}
-	if (dx < 0) {
-		if (col > 0) return selected - rows;
-		return wrap ? MIN(last_col * rows + row, total - 1) : selected;
+	if (dline < 0) {
+		if (line > 0) return selected - per_line;
+		return wrap ? pos_last : selected;
 	}
 	return selected;
 }
 
-// Keeps the selected tile's column on screen.
+// Maps a d-pad direction to a move in the current grid layout.
+static int Grid_moveDir(int selected, int total, const GridLayout* g, int dx, int dy, int wrap) {
+	if (g->vertical) return Grid_move(selected, total, g->per_line, dy, dx, wrap);
+	return Grid_move(selected, total, g->per_line, dx, dy, wrap);
+}
+
+// Keeps the selected tile's line on screen.
 static void Grid_scrollTo(Directory* dir, const GridLayout* g) {
-	int total_cols = (dir->entries->count + g->rows - 1) / g->rows;
-	int col = dir->selected / g->rows;
-	if (col < dir->grid_col) dir->grid_col = col;
-	if (col >= dir->grid_col + g->cols) dir->grid_col = col - g->cols + 1;
-	dir->grid_col = clamp(dir->grid_col, 0, MAX(0, total_cols - g->cols));
+	int total_lines = (dir->entries->count + g->per_line - 1) / g->per_line;
+	int line = dir->selected / g->per_line;
+	if (line < dir->grid_line) dir->grid_line = line;
+	if (line >= dir->grid_line + g->visible) dir->grid_line = line - g->visible + 1;
+	dir->grid_line = clamp(dir->grid_line, 0, MAX(0, total_lines - g->visible));
 }
 
 // Tile art uses the same files as game art: <parent>/.media/<name>.png.
@@ -2282,8 +2325,8 @@ static void Grid_render(Directory* dir, int show_names, int ow) {
 	Grid_scrollTo(dir, &g);
 
 	int total = dir->entries->count;
-	int first = dir->grid_col * g.rows;
-	int last = MIN(total, first + g.cols * g.rows);
+	int first = dir->grid_line * g.per_line;
+	int last = MIN(total, first + g.visible * g.per_line);
 	int border = SCALE1(2);
 
 	SDL_Color text_color = uintToColour(THEME_COLOR4_255);
@@ -2299,8 +2342,10 @@ static void Grid_render(Directory* dir, int show_names, int ow) {
 
 	for (int i = first; i < last; i++) {
 		Entry* entry = dir->entries->items[i];
-		int col = i / g.rows - dir->grid_col;
-		int row = i % g.rows;
+		int line = i / g.per_line - dir->grid_line;
+		int pos = i % g.per_line;
+		int col = g.vertical ? pos : line;
+		int row = g.vertical ? line : pos;
 		int is_selected = (i == dir->selected);
 		SDL_Rect tile = {
 			g.x + col * (g.tile_w + g.gap),
@@ -3102,13 +3147,13 @@ int main (int argc, char *argv[]) {
 				GridLayout grid;
 				Grid_getLayout(&grid);
 				if (PAD_justRepeated(BTN_UP))
-					selected = Grid_move(selected, total, grid.rows, 0, -1, PAD_justPressed(BTN_UP));
+					selected = Grid_moveDir(selected, total, &grid, 0, -1, PAD_justPressed(BTN_UP));
 				else if (PAD_justRepeated(BTN_DOWN))
-					selected = Grid_move(selected, total, grid.rows, 0, 1, PAD_justPressed(BTN_DOWN));
+					selected = Grid_moveDir(selected, total, &grid, 0, 1, PAD_justPressed(BTN_DOWN));
 				else if (PAD_justRepeated(BTN_LEFT))
-					selected = Grid_move(selected, total, grid.rows, -1, 0, PAD_justPressed(BTN_LEFT));
+					selected = Grid_moveDir(selected, total, &grid, -1, 0, PAD_justPressed(BTN_LEFT));
 				else if (PAD_justRepeated(BTN_RIGHT))
-					selected = Grid_move(selected, total, grid.rows, 1, 0, PAD_justPressed(BTN_RIGHT));
+					selected = Grid_moveDir(selected, total, &grid, 1, 0, PAD_justPressed(BTN_RIGHT));
 			}
 			else if (total>0) {
 				if (PAD_justRepeated(BTN_UP)) {
