@@ -62,6 +62,14 @@ enum {
 };
 #define GRID_ROWS_MIN 1
 #define GRID_ROWS_MAX 4
+#define GRID_COLUMNS_MIN 1
+#define GRID_COLUMNS_MAX 6
+
+// Which way the grid layout scrolls
+enum {
+	GRID_DIRECTION_HORIZONTAL, // column-major, scrolls left/right, sized by gridRows
+	GRID_DIRECTION_VERTICAL,   // row-major, scrolls up/down, sized by gridColumns
+};
 
 // Achievement sort order options
 enum {
@@ -154,6 +162,8 @@ typedef struct
 	int defaultView;
 	int contentLayout;   // CONTENT_LAYOUT_*
 	int gridRows;        // GRID_ROWS_MIN..GRID_ROWS_MAX
+	int gridDirection;   // GRID_DIRECTION_*
+	int gridColumns;     // GRID_COLUMNS_MIN..GRID_COLUMNS_MAX
 	int screenMargin;    // unscaled px between screen edges and edge UI, SCREEN_MARGIN_DEFAULT = PADDING
 	bool allGamesView;   // root shows every game (A-Z) instead of the system list
 	bool resumeWithA;    // A resumes a game's last save state, X starts it fresh
@@ -262,6 +272,8 @@ typedef struct
 #define CFG_DEFAULT_VIEW SCREEN_GAMELIST
 #define CFG_DEFAULT_CONTENTLAYOUT CONTENT_LAYOUT_LIST
 #define CFG_DEFAULT_GRIDROWS 2
+#define CFG_DEFAULT_GRIDDIRECTION GRID_DIRECTION_HORIZONTAL
+#define CFG_DEFAULT_GRIDCOLUMNS 4
 // Screen margin: PADDING until changed (or reset). PADDING can depend on the
 // active display at runtime (eg. h700 HDMI/720p), so the default is a sentinel.
 #define SCREEN_MARGIN_DEFAULT -1
@@ -449,6 +461,12 @@ void CFG_setContentLayout(int layout);
 // Number of tile rows in grid layout (GRID_ROWS_MIN..GRID_ROWS_MAX)
 int CFG_getGridRows(void);
 void CFG_setGridRows(int rows);
+// Grid scroll direction: GRID_DIRECTION_HORIZONTAL or GRID_DIRECTION_VERTICAL
+int CFG_getGridDirection(void);
+void CFG_setGridDirection(int direction);
+// Number of tile columns in the vertical grid layout (GRID_COLUMNS_MIN..GRID_COLUMNS_MAX)
+int CFG_getGridColumns(void);
+void CFG_setGridColumns(int columns);
 // Screen margin in unscaled px (0..SCREEN_MARGIN_MAX), or SCREEN_MARGIN_DEFAULT
 // for the platform's PADDING. Use GFX_getScreenMargin() for the scaled value.
 int CFG_getScreenMargin(void);
